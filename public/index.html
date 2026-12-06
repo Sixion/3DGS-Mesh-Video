@@ -99,6 +99,11 @@
           <span><i class="legend-swatch frustum"></i>相机视锥 / 覆盖区</span>
           <span class="switch"><input type="checkbox" id="swFrustum" checked /><i></i></span>
         </label>
+        <label class="switch-row" title="开启后高斯写入深度缓冲，与 Mesh 双向深度遮挡；半透明边缘会变硬">
+          <span><i class="legend-swatch depth"></i>深度互遮挡</span>
+          <span class="switch"><input type="checkbox" id="swDepth" /><i></i></span>
+        </label>
+        <div class="hint-line">关闭时高斯柔和半透明；开启后可与 Mesh 互相遮挡</div>
       </div>
 
       <div class="ctrl-group">

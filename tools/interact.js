@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.on('pageerror', e => console.log('[pageerror]', e.message));
   page.on('console', m => { if (m.type() === 'error') console.log('[console.error]', m.text().slice(0,200)); });
-  await page.goto('http://localhost:8080/index.html?lite=1', { waitUntil: 'load' });
+  await page.goto('http://localhost:8090/index.html?lite=1', { waitUntil: 'load' });
   await page.waitForFunction(() => window.__app, null, { timeout: 60000 });
   await page.waitForTimeout(6000);
 

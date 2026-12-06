@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
   const browser = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', e => console.log('[pageerror]', e.message));
-  await page.goto(process.argv[2] || 'http://localhost:8080/_test.html?lite=1', { waitUntil: 'load' });
+  await page.goto(process.argv[2] || 'http://localhost:8090/_test.html?lite=1', { waitUntil: 'load' });
   await page.waitForTimeout(8000);
   console.log(JSON.stringify(await page.evaluate(() => {
     const v = window.__viewer, t = window.__tileset;

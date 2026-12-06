@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
   page.on('console', m => { if (!/GPU stall/.test(m.text())) logs.push(`[${m.type()}] ${m.text()}`); });
   page.on('pageerror', e => logs.push('[pageerror] ' + e.message));
   page.on('requestfailed', r => logs.push('[reqfail] ' + r.url()));
-  await page.goto(process.argv[2] || 'http://localhost:8080/index.html?lite=1', { waitUntil: 'load' });
+  await page.goto(process.argv[2] || 'http://localhost:8090/index.html?lite=1', { waitUntil: 'load' });
   await page.waitForTimeout(Number(process.argv[3] || 20000));
   const info = await page.evaluate(() => ({
     loadingText: (document.getElementById('loadingSub')||{}).textContent,

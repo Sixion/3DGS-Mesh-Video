@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('console', m => { if (!/GPU stall|GL_INVALID/.test(m.text())) console.log(`[${m.type()}]`, m.text().slice(0,200)); });
   page.on('pageerror', e => console.log('[pageerror]', e.message));
-  await page.goto('http://localhost:8080/index.html?full=1', { waitUntil: 'load' });
+  await page.goto('http://localhost:8090/index.html?full=1', { waitUntil: 'load' });
   await page.waitForFunction(() => window.__app, null, { timeout: 90000 });
   await page.waitForTimeout(25000);
   const steps = [

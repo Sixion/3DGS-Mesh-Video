@@ -21,8 +21,11 @@ function placeholderTextureUniform() {
   };
 }
 
-const SPLAT_FS = `
+// 高斯着色器文本：depthMode=true 时改为不透明通道（写深度），以换取与 Mesh 的双向遮挡
+function splatFragmentText(depthMode) {
+  return `
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+${depthMode ? '  if (material.alpha < 0.06) { discard; }' : ''}
   vec3 base = material.diffuse;
   // 背景"白雾"：采集时带入的高亮度、低饱和高斯，向场景底色收敛，避免糊成白团
   float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
@@ -47,9 +50,10 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
     }
   }
   material.diffuse = mix(base, col * u_videoGain, mask * 0.42);
+${depthMode ? '  material.alpha = 1.0;' : ''}
 }
 `;
-
+}
 const MESH_FS = `
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
   vec3 base = material.diffuse;
@@ -105,17 +109,11 @@ export class ProjectionSystem {
     this._invView = new C.Matrix4();
     this._rmy = new C.Matrix3();
 
-    this.splatShader = new C.CustomShader({
-      uniforms: {
-        u_video: this.u.video,
-        u_camProj: this.u.camProj,
-        u_camBasis: this.u.camBasis,
-        u_eyeOffset: this.u.eyeOffset,
-        u_videoMix: this.u.mix,
-        u_videoGain: this.u.gain,
-      },
-      fragmentShaderText: SPLAT_FS,
-    });
+    // 高斯是否走"写深度"的不透明通道（深度互遮挡）
+    this.depthMode = false;
+    this._tileset = null;
+
+    this.splatShader = this._makeSplatShader(false);
     this.meshShader = new C.CustomShader({
       uniforms: {
         u_video: this.u.video,
@@ -129,15 +127,49 @@ export class ProjectionSystem {
     });
 
     // 接管 sampler：返回我们逐帧上传的视频纹理
-    [this.splatShader, this.meshShader].forEach((cs) => {
-      const tm = cs._textureManager;
-      if (tm) tm.getTexture = () => this.activeTexture || this.scene.context.defaultTexture;
-    });
+    [this.splatShader, this.meshShader].forEach((cs) => this._hookTexture(cs));
 
     scene.preRender.addEventListener(() => this.update());
   }
 
+  _hookTexture(cs) {
+    const tm = cs._textureManager;
+    if (tm) tm.getTexture = () => this.activeTexture || this.scene.context.defaultTexture;
+  }
+
+  // 构建高斯 CustomShader：depthMode 决定走半透明叠加还是"不透明+写深度"
+  _makeSplatShader(depthMode) {
+    const cs = new C.CustomShader({
+      translucencyMode: depthMode
+        ? C.CustomShaderTranslucencyMode.OPAQUE
+        : C.CustomShaderTranslucencyMode.TRANSLUCENT,
+      uniforms: {
+        u_video: this.u.video,
+        u_camProj: this.u.camProj,
+        u_camBasis: this.u.camBasis,
+        u_eyeOffset: this.u.eyeOffset,
+        u_videoMix: this.u.mix,
+        u_videoGain: this.u.gain,
+      },
+      fragmentShaderText: splatFragmentText(depthMode),
+    });
+    this._hookTexture(cs);
+    return cs;
+  }
+
+  // 切换深度模式：不透明写深度后，高斯会先于 Mesh 绘制并写入深度缓冲，
+  // 于是两者能按真实深度互相遮挡；代价是失去 alpha 累积的柔和边缘。
+  setDepthMode(on) {
+    const v = !!on;
+    if (this.depthMode === v) return v;
+    this.depthMode = v;
+    this.splatShader = this._makeSplatShader(v);
+    if (this._tileset) this._tileset.customShader = this.splatShader;
+    return v;
+  }
+
   bindSplat(tileset) {
+    this._tileset = tileset;
     tileset.customShader = this.splatShader;
   }
 

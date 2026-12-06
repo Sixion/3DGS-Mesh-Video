@@ -56,7 +56,7 @@ tools/
 | 点视频画面任意位置 | 由像素反投影射线与场景求交，场景飞到该空间点并落标记 |
 | 点模型表面 | 反算该点落在哪个通道视锥内，画面切到覆盖它的相机并落标记 |
 | 拖拽/滚轮/漫游 | 画面持续播放；投影 uniform 每帧随相机基更新，贴合随视角正确变化 |
-| 右侧开关 | 3DGS 显隐、Mesh 显隐、视锥/覆盖区显隐；投影强度滑杆实时淡入淡出 |
+| 右侧开关 | 3DGS 显隐、Mesh 显隐、视锥/覆盖区显隐、**深度互遮挡**；投影强度滑杆实时淡入淡出 |
 
 ## 四、投影实现要点
 
@@ -77,7 +77,62 @@ tools/
 6. **白雾抑制**：采集带入的高亮度低饱和高斯（背景白团）在片元里向场景底色收敛，
    避免在深色场景里糊成白斑（高斯通道不使用 `material.alpha`，只能改颜色）。
 
-## 五、重新生成资产
+## 五、3DGS 与 Mesh 的深度关系（重要）
+
+Cesium 内部对高斯泼溅的绘制状态（1.148.1，`buildGSplatDrawCommand`）：
+
+```js
+Pass 枚举：… CESIUM_3D_TILE:6, OPAQUE:9, TRANSLUCENT:10, VOXELS:11, GAUSSIAN_SPLATS:12
+renderStateOptions = {
+  depthTest: { enabled: true, func: LESS_OR_EQUAL },   // 有深度测试
+  depthMask: false,                                    // 但不写深度
+  blending: PRE_MULTIPLIED_ALPHA_BLEND
+}
+// 若 customShader.translucencyMode === OPAQUE：
+//   pass = CESIUM_3D_TILE(6), blending = DISABLED, depthMask = true
+```
+
+由此得到三条确定结论：
+
+1. **Mesh 在前 → 遮挡高斯：正确**。Mesh 在 OPAQUE(9) 先画并写深度，高斯在 12 号通道
+   `LESS_OR_EQUAL` 测试，被挡住的部分自然不画。
+2. **高斯在前 → 遮挡 Mesh：默认不正确**。高斯不写深度，且它在 Mesh 之后绘制，
+   于是高斯**后面**的 Mesh（如远侧立杆、背景墙）会透过半透明高斯继续显示。
+   靠近看像是「杆子从石头里透出来」。
+3. 另有固有限制：单个高斯的整片 quad 共用**中心深度**，跨越 Mesh 表面时按整片归类，
+   极端近距穿插处会出现整片压过/整片被裁的瑕疵——这与是否写深度无关。
+
+### 解决方案：右侧「深度互遮挡」开关（`?depth=1` 可强制开启）
+
+把高斯切到官方的不透明通道（`CustomShaderTranslucencyMode.OPAQUE`），高斯因此
+先于 Mesh 绘制并写入深度缓冲，两者可**双向**正确遮挡。实测踩到并修掉了两个坑：
+
+- 只切 `OPAQUE` 会得到**整片黑模型**：混合关闭后，高斯输出的是预乘 alpha 的颜色，
+  而场景 FBO 的 alpha 通道又会参与最终合成。解法是在片元里 `discard` 掉 alpha < 0.06
+  的片元，并把 `material.alpha` 置 1，颜色即恢复正常（不要反预乘，会过曝成白团）。
+- 代价很明确：失去 alpha 累积 → 边缘从柔和渐变变成**硬边点片**，稀疏区域出现空洞。
+  190 万高斯下还能看，16 万高斯下颗粒感明显。
+
+开关前后对照（同一视角、同一场景）：
+
+| | 半透明（默认） | 深度互遮挡 |
+| --- | --- | --- |
+| 表面观感 | 连续柔和 | 硬边点片，稀疏处有空洞 |
+| 高斯遮挡其后 Mesh | ✗ 透出 | ✓ |
+| Mesh 遮挡其后的高斯 | ✓ | ✓ |
+| 边缘/性能 | 正常（混合开销小） | 略快（无混合），但填充率受 hard edge 影响可忽略 |
+
+### 想两者兼得的三条进阶路线（本项目未采用）
+
+1. **深度预通道 + 双 tileset**：复制一份 tileset 以 OPAQUE 模式只写深度（`colorMask` 全关），
+   再让原 tileset 正常混合绘制。效果最好，但 `colorMask` 只能改私有 `renderStateOptions`，
+   且深度预通道会把每像素最近的一个 splat 写死，导致原通道只有最前面那片能通过测试。
+2. **自己接管高斯渲染**：不用 Cesium 的 GS 通道，把 splat 当点云自己画（自带深度、可做
+   屏幕空间 FBO 合成），控制力最强，工作量等于重写渲染器。
+3. **两阶段离屏合成**：GS 与 Mesh 各渲一张 color+depth，在合成 pass 里按深度做一次
+   `over` 混合。需要接管 Cesium 的 pass 序列，公开 API 做不到。
+
+## 六、重新生成资产
 
 ```bash
 python tools/build_splat.py --ply ../2c11a903.ply --scale 9.5   # 生成 splat.glb + lite + tileset
@@ -88,9 +143,11 @@ python tools/make_videos.py                                      # 生成 cam1~3
 坐标系：本地 ENU（X 东 / Y 北 / Z 上，米），原点由 `config.js` 的 `SCENE_ORIGIN` 定位，
 `SPLAT_BASE_Z = 0.28` 决定高斯模型落在展台顶面的高度。
 
-## 六、已知限制
+## 七、已知限制
 
 - SwiftShader（软件渲染）下约 20–45 FPS，全量高斯首屏需 15–25 秒；真实 GPU 下应显著更快。
-- Cesium 目前不写深度：3DGS 与 Mesh 之间按绘制顺序叠加，极端近距穿插处可能出现排序瑕疵。
+- 深度关系见第五节：默认半透明模式下**高斯不会遮挡其后的 Mesh**；需要互相遮挡时打开
+  「深度互遮挡」开关，代价是表面由柔和渐变变为硬边点片。极端近距穿插处的"整片归类"
+  瑕疵两种模式都存在（单个高斯 quad 共用中心深度的固有限制）。
 - 视频为三路循环播放的本地 MP4，接真实 RTSP/WebRTC 时把 `projection.js` 里的 `videoEl`
   换成对应 `<video>`/`ImageBitmap` 源即可，其余链路不变。

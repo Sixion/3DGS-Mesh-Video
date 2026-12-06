@@ -212,6 +212,7 @@ input[type="range"]::-webkit-slider-thumb {
 .legend-swatch.splat { background: linear-gradient(135deg, #ffd39b, #b98a5a); box-shadow: 0 0 8px rgba(255, 200, 140, .6); }
 .legend-swatch.mesh { background: linear-gradient(135deg, #7fb6d8, #2f5872); box-shadow: 0 0 8px rgba(110, 180, 230, .5); }
 .legend-swatch.frustum { background: transparent; border: 1px solid var(--accent); box-shadow: 0 0 8px rgba(62, 226, 255, .6); }
+.legend-swatch.depth { background: linear-gradient(135deg, #8ef, #3a6ea5); box-shadow: 0 0 8px rgba(120, 200, 255, .55); }
 
 .switch { position: relative; width: 34px; height: 18px; display: inline-block; }
 .switch input { opacity: 0; width: 0; height: 0; }

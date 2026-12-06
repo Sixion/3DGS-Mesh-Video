@@ -68,6 +68,11 @@ async function boot() {
   buildChannelUi();
   buildFrustums();
   bindEvents();
+  // ?depth=1 直接以"深度互遮挡"模式启动
+  if (qs.has('depth')) {
+    proj.setDepthMode(true);
+    $('swDepth').checked = true;
+  }
   selectChannel(CHANNELS[0], { fly: false, silent: true });
   const v = VIEW_PRESETS.overview;
   flyToLocal(v.position, v.target, v.fov, 0);
@@ -217,7 +222,7 @@ async function loadSplats() {
   tileset = await C.Cesium3DTileset.fromUrl(url, { maximumScreenSpaceError: 16 });
   const base = C.Matrix4.fromTranslation(new C.Cartesian3(0, 0, SPLAT_BASE_Z), new C.Matrix4());
   tileset.modelMatrix = C.Matrix4.multiply(frame.enu, base, new C.Matrix4());
-  tileset.customShader = proj.splatShader;
+  proj.bindSplat(tileset);
   tileset.show = state.splatOn;
   scene.primitives.add(tileset);
 
@@ -476,6 +481,16 @@ function bindEvents() {
   $('swOrbit').addEventListener('change', (e) => {
     state.orbit = e.target.checked;
     setMode(state.orbit ? '自动环绕漫游' : '自由视角');
+  });
+  // 深度互遮挡：高斯切到写深度通道，与 Mesh 双向遮挡（代价：边缘变硬）
+  $('swDepth').addEventListener('change', (e) => {
+    const on = proj.setDepthMode(e.target.checked);
+    state.depthMode = on;
+    toast(
+      on
+        ? '深度互遮挡已开启：高斯写入深度缓冲，与 Mesh 按真实深度互相遮挡（半透明边缘会变硬）'
+        : '已恢复半透明叠加：边缘柔和，但高斯不会遮挡其后的 Mesh'
+    );
   });
 
   // 渲染质量切换

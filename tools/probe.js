@@ -2,7 +2,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 
 (async () => {
-  const url = process.argv[2] || 'http://localhost:8080/_test.html?lite=1';
+  const url = process.argv[2] || 'http://localhost:8090/_test.html?lite=1';
   const browser = await chromium.launch({
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'],
   });
