@@ -54,15 +54,20 @@ ${depthMode ? '  if (haze > 0.45 || material.alpha < 0.06) { discard; }' : ''}
         // 裁掉监控画面自带的 HUD 边条，投影时只保留有效画面
         vec2 uv2 = (uv - 0.5) * 0.72 + 0.5;
         col = texture(u_video, uv2).rgb;
+        // 轻微提对比：高斯表面是软边点云，直接贴图容易被"糊"掉
+        col = clamp((col - 0.5) * 1.05 + 0.5, 0.0, 1.0);
       }
     }
   }
   // 解码到线性空间再混合，管线的编码 / 色调映射只发生一次
   vec3 baseLin = pow(clamp(base, 0.0, 1.0), vec3(${COLOR_GAMMA}));
   vec3 colLin = pow(clamp(col * u_videoGain, 0.0, 1.0), vec3(${COLOR_GAMMA}));
-  material.diffuse = mix(baseLin, colLin, mask * 0.30);
+  // 0.65：投影要"看得见画面内容"，0.42 以下基本只是一层暖色
+  material.diffuse = mix(baseLin, colLin, mask * 0.65);
+  // 实心度：原始高斯不透明度中位仅 0.38，做 gamma 提权后才像实体表面
   float a = pow(clamp(material.alpha, 0.0, 1.0), ${ALPHA_GAMMA});
-  material.alpha = a * (1.0 - 0.85 * haze);
+  // 覆盖区再提一点不透明度，避免视频被层层半透明高斯稀释
+  material.alpha = clamp(a * (1.0 - 0.85 * haze) * (1.0 + 0.45 * mask), 0.0, 1.0);
 ${depthMode ? '  material.alpha = 1.0;' : ''}
 }
 `;

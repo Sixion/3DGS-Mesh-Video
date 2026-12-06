@@ -49,6 +49,9 @@ const keys = new Set();
 async function boot() {
   const qs = new URLSearchParams(location.search);
   state.lite = qs.has('full') ? false : (qs.has('lite') || isSoftwareRenderer());
+  // 渲染分辨率缩放：帧缓冲占用随面积线性增长，弱 GPU / 高分屏时用 ?res=0.7 立竿见影
+  const res = Number(qs.get('res'));
+  state.res = Number.isFinite(res) && res > 0.4 && res <= 1 ? res : 1;
   createViewer();
   frame = new Frame();
   centerWorld = frame.toWorld(centerLocal);
@@ -134,6 +137,12 @@ function createViewer() {
     },
   });
   scene = viewer.scene;
+  // MSAA 是帧缓冲的大头（1440×900 下 4x 约 40MB，4K 下成倍放大），
+  // 高斯是半透明软边、Mesh 是平直几何，4x 收益很小，这里降到 2（软件渲染直接 1）。
+  scene.msaaSamples = state.lite ? 1 : 2;
+  if (state.res && state.res !== 1) {
+    viewer.resolutionScale = state.res;
+  }
   scene.globe.show = false;
   scene.skyBox.show = false;
   scene.skyAtmosphere.show = false;
@@ -152,6 +161,10 @@ function createViewer() {
   // 高斯泼溅对锐度敏感，关闭辉光后处理，发光质感交给材质自发光实现
   if (scene.postProcessStages && scene.postProcessStages.bloom) {
     scene.postProcessStages.bloom.enabled = false;
+  }
+  // FXAA 会额外申请一张全屏 RT；这里已有 MSAA，且画面以点云为主，关掉省显存
+  if (scene.postProcessStages && scene.postProcessStages.fxaa) {
+    scene.postProcessStages.fxaa.enabled = false;
   }
 }
 
