@@ -82,6 +82,9 @@ def build(ply, out_name, target_count, scale_to=13.0, opacity_min=0.06, seed=7):
     # glTF 是 Y-up；Cesium 加载时会把 Y-up 转回 Z-up。这里预先做 Z-up -> Y-up。
     gpos = np.stack([p[:, 0], p[:, 2], -p[:, 1]], 1)
     rot = normalize_quat(rot)
+    # 注意：KHR_gaussian_splatting 的 ROTATION 属性就是 PLY 的 (w, x, y, z) 原序，
+    # 不要重排成 Cesium Quaternion 的 (x, y, z, w)。实测重排后所有高斯退化、模型整体消失
+    # （该重排只适用于直接构造 GaussianSplatPrimitive 的路径）。
 
     # Cesium 的高斯泼溅通道直接输出颜色，不做线性->sRGB 转换，这里保留 sRGB 原色
     lin = np.clip(rgb, 0, 1) ** 1.0
@@ -161,10 +164,11 @@ def build(ply, out_name, target_count, scale_to=13.0, opacity_min=0.06, seed=7):
                 "extensionsRequired": ["KHR_gaussian_splatting", "KHR_gaussian_splatting_compression_spz_2"],
             }
         },
-        "geometricError": 0,
+        # geometricError 不能为 0：否则 Cesium 认为根节点无需细化，直接不加载内容（黑屏）
+        "geometricError": 20,
         "root": {
             "boundingVolume": {"sphere": [float(bc[0]), float(bc[1]), float(bc[2]), r]},
-            "geometricError": 0,
+            "geometricError": 10,
             "refine": "ADD",
             "content": {"uri": out_name + ".glb"},
         },

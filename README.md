@@ -155,6 +155,14 @@ python tools/make_videos.py                                      # 生成 cam1~3
 坐标系：本地 ENU（X 东 / Y 北 / Z 上，米），原点由 `config.js` 的 `SCENE_ORIGIN` 定位，
 `SPLAT_BASE_Z = 0.28` 决定高斯模型落在展台顶面的高度。
 
+两个必须注意的坑（都已在脚本里固定）：
+
+- `KHR_gaussian_splatting:ROTATION` 属性要用 PLY 的 **`(w, x, y, z)` 原序**。
+  参考项目 `njuvgp/cesium-3dgs-demo` 把四元数重排成 `(x, y, z, w)`，那是因为它**直接构造
+  `GaussianSplatPrimitive`**、走 Cesium `Quaternion` 的 API；在 glTF 属性路径下按那样重排，
+  实测所有高斯协方差退化、模型整体消失。
+- tileset 的 `geometricError` 不能写 0，否则 Cesium 认为根节点不需要细化，直接不加载内容（黑屏）。
+
 ## 七、显存与性能
 
 在 1440×900、DPR=1、高清模型（190 万高斯）下，用 GL 调用插桩实测（`tools/vram_probe2.js`）：
