@@ -21,17 +21,25 @@ function placeholderTextureUniform() {
   };
 }
 
+// COLOR_0 与视频纹理都是 sRGB 编码值；本场景 `scene.highDynamicRange === false`，
+// 管线末尾不再做线性→sRGB 编码，因此颜色按原值直出即可（1.0）。
+// 若将来打开 HDR / 色调映射，把它改成 2.2 做一次解码即可。
+const COLOR_GAMMA = 1.0;
+// 原始 PLY 的高斯不透明度中位只有 0.38（99 分位 0.78，没有一片 >0.9），
+// 直接渲染就是半透明雾状；用 gamma 提权后才撑得起"实体表面"。
+const ALPHA_GAMMA = 0.5;
+
 // 高斯着色器文本：depthMode=true 时改为不透明通道（写深度），以换取与 Mesh 的双向遮挡
 function splatFragmentText(depthMode) {
   return `
 void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-${depthMode ? '  if (material.alpha < 0.06) { discard; }' : ''}
   vec3 base = material.diffuse;
-  // 背景"白雾"：采集时带入的高亮度、低饱和高斯，向场景底色收敛，避免糊成白团
+  // 背景"白雾"：采集时带入的高亮度、低饱和高斯，压暗并大幅削弱不透明度
   float lum = dot(base, vec3(0.2126, 0.7152, 0.0722));
   float sat = max(max(base.r, base.g), base.b) - min(min(base.r, base.g), base.b);
   float haze = smoothstep(0.70, 0.95, lum) * (1.0 - smoothstep(0.10, 0.22, sat));
-  base = mix(base, vec3(0.055, 0.075, 0.10), haze * 0.78);
+  base = mix(base, vec3(0.30, 0.33, 0.38), haze * 0.6);
+${depthMode ? '  if (haze > 0.45 || material.alpha < 0.06) { discard; }' : ''}
   float mask = 0.0;
   vec3 col = vec3(0.0);
   if (u_videoMix > 0.001) {
@@ -49,7 +57,12 @@ ${depthMode ? '  if (material.alpha < 0.06) { discard; }' : ''}
       }
     }
   }
-  material.diffuse = mix(base, col * u_videoGain, mask * 0.42);
+  // 解码到线性空间再混合，管线的编码 / 色调映射只发生一次
+  vec3 baseLin = pow(clamp(base, 0.0, 1.0), vec3(${COLOR_GAMMA}));
+  vec3 colLin = pow(clamp(col * u_videoGain, 0.0, 1.0), vec3(${COLOR_GAMMA}));
+  material.diffuse = mix(baseLin, colLin, mask * 0.30);
+  float a = pow(clamp(material.alpha, 0.0, 1.0), ${ALPHA_GAMMA});
+  material.alpha = a * (1.0 - 0.85 * haze);
 ${depthMode ? '  material.alpha = 1.0;' : ''}
 }
 `;
@@ -72,8 +85,10 @@ void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
       }
     }
   }
-  material.diffuse = mix(base, col * 0.45, mask);
-  material.emissive += col * mask * u_videoGain * 0.62;
+  // 视频纹理与高斯同处一个色彩空间，按同一 gamma 处理（当前为 1.0，即原值）
+  vec3 colLin = pow(clamp(col * u_videoGain, 0.0, 1.0), vec3(${COLOR_GAMMA}));
+  material.diffuse = mix(base, colLin * 0.45, mask);
+  material.emissive += colLin * mask * 0.62;
   material.emissive += vec3(0.03, 0.05, 0.07);
 }
 `;
