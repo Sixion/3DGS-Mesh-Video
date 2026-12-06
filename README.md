@@ -1,1 +1,96 @@
-# 3DGS-Mesh-Video
+# 文物数字孪生 · 3DGS 与 Mesh 融合 + 监控视频空间化
+
+基于 CesiumJS（1.148.1）的演示页：同一场景内叠合 **3DGS 高斯泼溅模型**与 **Mesh 场景模型**，
+并把三路监控画面按真实机位投影贴合到模型表面，实现「场景 ↔ 视频」双向联动浏览。
+
+## 一、启动
+
+```bash
+node server.js          # 默认 http://localhost:8080/index.html
+# 或指定端口
+PORT=8090 node server.js
+```
+
+- 页面必须经 HTTP 访问（`file://` 下 wasm / 视频纹理会被拦）。
+- `server.js` 是零依赖静态服务器，支持 Range 请求（视频拖动/循环播放需要），
+  并内置 `.glb / .mp4 / .wasm / .json` 的 MIME。
+- 首次在无 GPU 环境（虚拟机、远程桌面、SwiftShader）打开时，页面会自动降级到轻量模型；
+  也可用 URL 参数强制：
+  - `?full=1` 高清（190 万高斯，约 80MB，首屏较慢）
+  - `?lite=1` 轻量（16 万高斯，约 6.8MB）
+  - `?clean=1` 隐藏网格地面与灯带，便于截静帧
+- 界面上「渲染质量」也可实时切换（会重载 tileset，保留当前视角与通道）。
+
+## 二、目录
+
+```
+public/
+  index.html              页面骨架：顶栏 / 左「监控通道+画面」/ 右「场景控制」/ 状态栏
+  app/
+    config.js             场景原点、通道（机位/目标/FOV）、预设视角 —— 常改就改这里
+    geo.js                本地 ENU 坐标工具：向量、相机基、投影矩阵、射线求交、图像反投影
+    projection.js         视频投影系统：CustomShader + 视频纹理逐帧上传 + 投影 uniform
+    main.js               主流程：viewer、加载、通道 UI、视锥、事件、HUD、漫游
+    styles.css            深色科技风 UI
+  assets/
+    splat/splat.glb       3DGS 全量（190 万高斯）
+    splat/splat_lite.glb  3DGS 轻量（16 万高斯）
+    splat/*.tileset.json  3D Tiles 入口（声明 KHR_gaussian_splatting 扩展）
+    splat/manifest.json   转换参数与包围盒
+    mesh/site.glb         程序化生成的展台/背景墙/立杆/值守舱/围栏
+    video/cam1~3.mp4(+jpg) 三路监控画面与封面
+  vendor/cesium/          CesiumJS 运行时（从 node_modules 复制，勿手改）
+tools/
+  build_splat.py          PLY(3DGS) → GLB/tileset 转换（含 SPZ 压缩属性、Z-up→Y-up、尺度归一）
+  build_mesh.js           生成 site.glb
+  make_videos.py          ffmpeg 切片/调色生成三路视频与封面
+  interact.js 等          Playwright 回归脚本（切通道 / 点画面 / 点表面 / 截图）
+```
+
+## 三、三条核心交互
+
+| 操作 | 结果 |
+| --- | --- |
+| 点左侧通道卡片 | 相机飞向该机位（视锥整段入画），面板切到该路画面，视锥与覆盖区高亮 |
+| 点场景里的相机图标 | 视频面板同步切到该路画面，不改变当前观察位置 |
+| 点视频画面任意位置 | 由像素反投影射线与场景求交，场景飞到该空间点并落标记 |
+| 点模型表面 | 反算该点落在哪个通道视锥内，画面切到覆盖它的相机并落标记 |
+| 拖拽/滚轮/漫游 | 画面持续播放；投影 uniform 每帧随相机基更新，贴合随视角正确变化 |
+| 右侧开关 | 3DGS 显隐、Mesh 显隐、视锥/覆盖区显隐；投影强度滑杆实时淡入淡出 |
+
+## 四、投影实现要点
+
+1. **一条纹理，两个着色器**：`ProjectionSystem` 持有 `u_video`(SAMPLER_2D)、`u_camProj`(MAT4)、
+   `u_camBasis`(MAT3)、`u_eyeOffset`(VEC3)、`u_videoMix`、`u_videoGain` 六个 uniform 对象，
+   两个 `CustomShader`（高斯 / Mesh）共用同一份对象，`scene.preRender` 里原地改值。
+2. **采样纹理自己上传**：构造 CustomShader 时 `SAMPLER_2D` 需要合法 uniform 对象，
+   故用 1×1 占位纹理满足校验，随后覆盖 `shader._textureManager.getTexture` 返回逐帧
+   `texture.copyFrom({ source: videoEl })` 的视频纹理。
+3. **投影到屏幕空间**：片元里
+   `clip = u_camProj * vec4(u_camBasis * (positionEC - u_eyeOffset), 1)`，
+   `uv = clip.xy / clip.w * 0.5 + 0.5`，落在 `[0,1]` 才取色，边缘 feather 渐隐、
+   近处按 `clip.w` 淡出避免贴脸花屏。
+4. **相机基变换**：`u_camBasis = transpose(R_enu→ECEF · [right,up,-forward]) * R_view`，
+   把世界方向转进「相机本地」再乘投影矩阵；`u_eyeOffset` 为机位在视空间的坐标，
+   所以拖动场景时投影不动、视角变化时自然产生透视位移。
+5. **画面裁边**：监控源画面自带 HUD 边条，采样时 `uv2 = (uv - 0.5) * 0.72 + 0.5` 内缩。
+6. **白雾抑制**：采集带入的高亮度低饱和高斯（背景白团）在片元里向场景底色收敛，
+   避免在深色场景里糊成白斑（高斯通道不使用 `material.alpha`，只能改颜色）。
+
+## 五、重新生成资产
+
+```bash
+python tools/build_splat.py --ply ../2c11a903.ply --scale 9.5   # 生成 splat.glb + lite + tileset
+node   tools/build_mesh.js                                       # 生成 site.glb
+python tools/make_videos.py                                      # 生成 cam1~3.mp4/jpg
+```
+
+坐标系：本地 ENU（X 东 / Y 北 / Z 上，米），原点由 `config.js` 的 `SCENE_ORIGIN` 定位，
+`SPLAT_BASE_Z = 0.28` 决定高斯模型落在展台顶面的高度。
+
+## 六、已知限制
+
+- SwiftShader（软件渲染）下约 20–45 FPS，全量高斯首屏需 15–25 秒；真实 GPU 下应显著更快。
+- Cesium 目前不写深度：3DGS 与 Mesh 之间按绘制顺序叠加，极端近距穿插处可能出现排序瑕疵。
+- 视频为三路循环播放的本地 MP4，接真实 RTSP/WebRTC 时把 `projection.js` 里的 `videoEl`
+  换成对应 `<video>`/`ImageBitmap` 源即可，其余链路不变。

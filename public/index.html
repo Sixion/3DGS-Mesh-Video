@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>文物数字孪生 · 3DGS 与 Mesh 融合 / 视频空间化投影</title>
+  <link rel="stylesheet" href="/vendor/cesium/Widgets/widgets.css" />
+  <link rel="stylesheet" href="/app/styles.css" />
+  <script>window.CESIUM_BASE_URL = '/vendor/cesium/';</script>
+  <script src="/vendor/cesium/Cesium.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div id="cesium"></div>
+    <div class="scene-vignette"></div>
+    <div class="scene-scan"></div>
+
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M16 3 28 9.5v13L16 29 4 22.5v-13z" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".7"/>
+            <path d="M16 3v26M4 9.5l12 6.5 12-6.5" fill="none" stroke="currentColor" stroke-width="1.2" opacity=".45"/>
+            <circle cx="16" cy="16" r="2.4" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>文物数字孪生 · 三维融合与视频空间化</h1>
+          <p>3DGS × Mesh 融合场景 / 监控视频投影贴合 / 场景—视频联动浏览</p>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div class="live-chip"><span class="dot"></span>LIVE</div>
+        <div class="tb-stat"><label>场景要素</label><b id="statAssets">3DGS · Mesh · 3 路视频</b></div>
+        <div class="tb-stat"><label>系统时间</label><b id="statClock">--:--:--</b></div>
+        <div class="tb-stat"><label>渲染</label><b id="statFps">-- FPS</b></div>
+      </div>
+    </header>
+
+    <!-- 左侧：监控通道 + 视频联动 -->
+    <aside class="panel panel-left" id="leftPanel">
+      <div class="panel-head">
+        <span class="ph-title">监控通道</span>
+        <span class="ph-extra"><i class="dot ok"></i><em id="onlineCount">3 路在线</em></span>
+      </div>
+      <div class="channel-list" id="channelList"></div>
+
+      <div class="video-stage" id="videoStage">
+        <div class="video-frame">
+          <div id="videoLayer"></div>
+          <div class="video-grid"></div>
+          <div class="video-corner tl"></div><div class="video-corner tr"></div>
+          <div class="video-corner bl"></div><div class="video-corner br"></div>
+          <div class="video-hud-top">
+            <span class="chip live"><i class="dot"></i>REC</span>
+            <span class="chip" id="vCode">CAM-01</span>
+          </div>
+          <div class="video-hud-bottom">
+            <span id="vTimestamp">2026-12-06 14:37:00</span>
+            <span id="vRes">1280×720</span>
+          </div>
+          <div class="video-proj-tag" id="projTag">投影贴合中</div>
+        </div>
+        <div class="video-hint"><span class="crosshair">⊕</span> 点击画面任意位置，场景将定位到对应空间点</div>
+      </div>
+
+      <div class="meta-grid">
+        <div class="meta"><label>通道名称</label><b id="mName">—</b></div>
+        <div class="meta"><label>架设位置</label><b id="mPole">—</b></div>
+        <div class="meta"><label>垂直视场角</label><b id="mFov">—</b></div>
+        <div class="meta"><label>投影面</label><b>3DGS + Mesh 表面</b></div>
+      </div>
+
+      <div class="panel-sub">
+        <div class="sub-head"><span>投影控制</span><span class="mono" id="gainVal">100%</span></div>
+        <input type="range" id="projGain" min="0" max="160" value="100" />
+        <div class="sub-row">
+          <button class="btn ghost small" id="btnProjToggle">暂停投影</button>
+          <span class="hint" id="projHint">画面按相机视锥投影至三维表面</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧：场景控制 -->
+    <aside class="panel panel-right" id="rightPanel">
+      <div class="panel-head"><span class="ph-title">场景控制</span></div>
+
+      <div class="ctrl-group">
+        <div class="group-title">模型显隐</div>
+        <label class="switch-row">
+          <span><i class="legend-swatch splat"></i>3DGS 高斯模型</span>
+          <span class="switch"><input type="checkbox" id="swSplat" checked /><i></i></span>
+        </label>
+        <label class="switch-row">
+          <span><i class="legend-swatch mesh"></i>Mesh 场景模型</span>
+          <span class="switch"><input type="checkbox" id="swMesh" checked /><i></i></span>
+        </label>
+        <label class="switch-row">
+          <span><i class="legend-swatch frustum"></i>相机视锥 / 覆盖区</span>
+          <span class="switch"><input type="checkbox" id="swFrustum" checked /><i></i></span>
+        </label>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="group-title">渲染质量</div>
+        <div class="seg" id="qualitySeg">
+          <button class="btn active" data-q="full">高清 190 万高斯</button>
+          <button class="btn" data-q="lite">流畅 16 万高斯</button>
+        </div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="group-title">视角切换</div>
+        <div class="btn-grid" id="viewButtons"></div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="group-title">场景漫游</div>
+        <label class="switch-row">
+          <span>自动环绕漫游</span>
+          <span class="switch"><input type="checkbox" id="swOrbit" /><i></i></span>
+        </label>
+        <div class="hint-line">鼠标左键旋转 · 右键/滚轮缩放 · WASD 移动</div>
+      </div>
+
+      <div class="ctrl-group">
+        <div class="group-title">当前视角</div>
+        <div class="kv"><span>相机高度</span><b id="kAlt">—</b></div>
+        <div class="kv"><span>水平朝向</span><b id="kHeading">—</b></div>
+        <div class="kv"><span>距场景中心</span><b id="kDist">—</b></div>
+        <div class="kv"><span>投影通道</span><b id="kChannel">—</b></div>
+      </div>
+
+      <div class="ctrl-group tips">
+        <div class="group-title">联动提示</div>
+        <ul>
+          <li>点选左侧通道 → 飞到机位并显示视锥</li>
+          <li>点击场景相机图标 → 面板切换到该路画面</li>
+          <li>点击场景表面 → 定位覆盖该表面的通道</li>
+          <li>拖动场景时画面持续播放</li>
+        </ul>
+      </div>
+    </aside>
+
+    <div class="statusbar" id="statusbar">
+      <span class="sb-item"><i class="dot ok"></i><em id="sbMsg">场景就绪</em></span>
+      <span class="sb-item mono" id="sbCoord">E 0.0 · N 0.0 · H 0.0</span>
+      <span class="sb-item mono" id="sbMode">自由视角</span>
+    </div>
+
+    <div class="marker-label" id="markerLabel" hidden></div>
+
+    <div class="loading" id="loading">
+      <div class="loading-inner">
+        <div class="loading-ring"></div>
+        <div class="loading-title">正在构建三维融合场景</div>
+        <div class="loading-sub" id="loadingSub">加载 3DGS 高斯模型…</div>
+        <div class="loading-bar"><i id="loadingBar"></i></div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <script type="module" src="/app/main.js"></script>
+</body>
+</html>

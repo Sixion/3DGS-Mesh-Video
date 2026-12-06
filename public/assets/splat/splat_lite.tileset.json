@@ -1,0 +1,40 @@
+{
+  "asset": {
+    "version": "1.1",
+    "generator": "ply2splat"
+  },
+  "extensionsUsed": [
+    "3DTILES_content_gltf"
+  ],
+  "extensionsRequired": [
+    "3DTILES_content_gltf"
+  ],
+  "extensions": {
+    "3DTILES_content_gltf": {
+      "extensionsUsed": [
+        "KHR_gaussian_splatting",
+        "KHR_gaussian_splatting_compression_spz_2"
+      ],
+      "extensionsRequired": [
+        "KHR_gaussian_splatting",
+        "KHR_gaussian_splatting_compression_spz_2"
+      ]
+    }
+  },
+  "geometricError": 20,
+  "root": {
+    "boundingVolume": {
+      "sphere": [
+        0.0025755634699964336,
+        -0.0045227671340404285,
+        2.051752263091049,
+        4.839444378096354
+      ]
+    },
+    "geometricError": 10,
+    "refine": "ADD",
+    "content": {
+      "uri": "splat_lite.glb"
+    }
+  }
+}
