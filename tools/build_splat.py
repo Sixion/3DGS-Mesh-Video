@@ -11,6 +11,7 @@ import argparse, json, math, os, re, struct
 import numpy as np
 
 C0 = 0.28209479177387814
+SH_SIGN = 1.0   # SH 符号：+1 按原始系数，-1 用于验证视角方向约定
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def read_ply(path):
@@ -49,7 +50,7 @@ def glb_from_buffers(gltf_json, bin_chunks):
     out += bin_bytes
     return bytes(out)
 
-def build(ply, out_name, target_count, scale_to=13.0, opacity_min=0.06, seed=7):
+def build(ply, out_name, target_count, scale_to=13.0, opacity_min=0.06, seed=7, sh_degree=0):
     data = read_ply(ply)
     n = data.shape[0]
     pos = np.stack([data['x'], data['y'], data['z']], 1).astype(np.float64)
@@ -58,6 +59,19 @@ def build(ply, out_name, target_count, scale_to=13.0, opacity_min=0.06, seed=7):
     op = 1.0 / (1.0 + np.exp(-data['opacity'].astype(np.float64)))
     rgb = 0.5 + C0 * np.stack([data['f_dc_0'], data['f_dc_1'], data['f_dc_2']], 1).astype(np.float64)
     rgb = np.clip(rgb, 0.0, 1.0)
+
+    # SH 高阶项：PLY 里 f_rest 是通道优先排布（前 N 个是 R，接着 N 个 G，再 N 个 B）
+    rest = None
+    n_ch = 0
+    if sh_degree > 0:
+        names_rest = [k for k in data.dtype.names if k.startswith('f_rest_')]
+        if names_rest:
+            n_ch = len(names_rest) // 3
+            want = {1: 3, 2: 8, 3: 15}[sh_degree]
+            if n_ch < want:
+                raise SystemExit(f'PLY 只有 {n_ch} 个 SH 系数/通道，不够 {sh_degree} 阶（需要 {want}）')
+            order = sorted(names_rest, key=lambda s: int(s.split('_')[-1]))
+            rest = np.stack([data[o] for o in order], 1).astype(np.float64)
 
     # 归一化到本地 ENU 米制：按包围球半径定标，落地(底面贴地)，水平居中
     lo, hi = pos.min(0), pos.max(0)
@@ -73,11 +87,15 @@ def build(ply, out_name, target_count, scale_to=13.0, opacity_min=0.06, seed=7):
     keep = op > opacity_min
     idx = np.arange(n)[keep]
     p, s, op, rgb, rot = p[keep], s[keep], op[keep], rgb[keep], rot[keep]
+    if rest is not None:
+        rest = rest[keep]
     if idx.size > target_count:
         rng = np.random.default_rng(seed)
         sel = rng.choice(idx.size, target_count, replace=False)
         sel.sort()
         p, s, op, rgb, rot = p[sel], s[sel], op[sel], rgb[sel], rot[sel]
+        if rest is not None:
+            rest = rest[sel]
 
     # glTF 是 Y-up；Cesium 加载时会把 Y-up 转回 Z-up。这里预先做 Z-up -> Y-up。
     gpos = np.stack([p[:, 0], p[:, 2], -p[:, 1]], 1)
@@ -98,6 +116,12 @@ def build(ply, out_name, target_count, scale_to=13.0, opacity_min=0.06, seed=7):
         ("KHR_gaussian_splatting:ROTATION", rot.astype(np.float32), 5126, 4, False),
         ("COLOR_0", color, 5121, 4, True),
     ]
+    # SH 高阶项：每个系数一个 VEC3 属性（R/G/B），名字按 Cesium 的解析规则拼
+    if rest is not None:
+        want = {1: 3, 2: 8, 3: 15}[sh_degree]
+        for i in range(want):
+            coef = np.stack([rest[:, i], rest[:, n_ch + i], rest[:, 2 * n_ch + i]], 1) * SH_SIGN
+            attrs.append((f"_SH_DEGREE_1_COEF_{i}", coef.astype(np.float32), 5126, 3, False))
     views, accessors, chunks = [], [], []
     offset = 0
     attr_index = {}
@@ -192,9 +216,15 @@ if __name__ == '__main__':
     ap.add_argument('--full', type=int, default=760000)
     ap.add_argument('--lite', type=int, default=90000)
     ap.add_argument('--scale', type=float, default=9.5)
+    ap.add_argument('--sh', type=int, default=0, choices=[0, 1, 2, 3], help='球谐高阶阶数（0=只用 DC，体积最小）')
+    ap.add_argument('--only', default='both', choices=['both', 'full', 'lite'])
+    ap.add_argument('--sh-sign', type=float, default=1.0)
     a = ap.parse_args()
+    SH_SIGN = a.sh_sign
     infos = {}
-    infos['full'] = build(a.ply, 'splat', a.full, a.scale)
-    infos['lite'] = build(a.ply, 'splat_lite', a.lite, a.scale, seed=11)
+    if a.only in ('both', 'full'):
+        infos['full'] = build(a.ply, 'splat', a.full, a.scale, sh_degree=a.sh)
+    if a.only in ('both', 'lite'):
+        infos['lite'] = build(a.ply, 'splat_lite', a.lite, a.scale, seed=11, sh_degree=a.sh)
     with open(os.path.join(ROOT, 'public/assets/splat/manifest.json'), 'w') as fh:
         json.dump(infos, fh, indent=2)

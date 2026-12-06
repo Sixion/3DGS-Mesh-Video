@@ -158,10 +158,39 @@ python tools/make_videos.py                                      # 生成 cam1~3
 两个必须注意的坑（都已在脚本里固定）：
 
 - `KHR_gaussian_splatting:ROTATION` 属性要用 PLY 的 **`(w, x, y, z)` 原序**。
-  参考项目 `njuvgp/cesium-3dgs-demo` 把四元数重排成 `(x, y, z, w)`，那是因为它**直接构造
+  参考项目 `njuvgp/cesium-3dgs-demo` 把它重排成 `(x, y, z, w)`，那是因为它**直接构造
   `GaussianSplatPrimitive`**、走 Cesium `Quaternion` 的 API；在 glTF 属性路径下按那样重排，
   实测所有高斯协方差退化、模型整体消失。
 - tileset 的 `geometricError` 不能写 0，否则 Cesium 认为根节点不需要细化，直接不加载内容（黑屏）。
+
+### 球谐高阶项（SH）
+
+默认 `--sh 0` 只用 DC 项（每片 46 B）。需要“随视角变化的光泽”时可以打开高阶：
+
+| `--sh` | 每片额外 | full GLB | lite GLB | SH 纹理（190 万） |
+| --- | --- | --- | --- | --- |
+| 0（默认） | 0 | 83.6 MB | 7.0 MB | 0 |
+| 1 | 36 B | ≈152 MB | ≈12.9 MB | 46 MB |
+| 3 | 180 B | **425.6 MB** | 35.8 MB | **228 MB** |
+
+实现要点（Cesium 的解析规则，逆向确认过）：
+
+- 每个 SH 系数一个 VEC3 属性，名字形如 `_SH_DEGREE_1_COEF_i`（i 从 0 递增）；
+  **阶数由属性个数推断**（3→1 阶 / 8→2 阶 / 15→3 阶），名字里那个数字要写 1，
+  写 3 会让打包偏移越界、系数错位。
+- PLY 的 `f_rest` 是**通道优先**排布（前 N 个 R、接着 N 个 G、再 N 个 B），
+  所以第 i 个属性 = `(rest[i], rest[N+i], rest[2N+i])`，N = 每通道系数个数。
+- 自检：`content._sphericalHarmonicsDegree == 3`，且
+  `_packedSphericalHarmonicsData.length == points × 30`。
+
+**默认仍用 `--sh 0`**，原因是收益与成本不对等：本资产 SH 一阶项的 |贡献| 均值只有 0.033、
+95 分位 0.12（≈ 8/255），观感差别很小，而体积涨 5 倍、显存涨 228MB；并且 425.6MB
+超过 GitHub 单文件 100MB 硬限制，push 不上去。要看 3 阶效果就本地跑：
+
+```bash
+python tools/build_splat.py --sh 3 --only full   # 425MB，仅本地，勿提交
+```
+
 
 ## 七、显存与性能
 
